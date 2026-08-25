@@ -182,36 +182,37 @@ class ALMA:
             storage=storage,
             embedding_provider=config.get("embedding_provider", "local"),
         )
+        # Eager-init embedder so LearningProtocol write-time embeddings work.
+        # _embedder is lazy; passing it before init left learn() with embedding=NULL.
+        if getattr(retrieval, "_embedder", None) is None and hasattr(
+            retrieval, "_init_embedder"
+        ):
+            retrieval._embedder = retrieval._init_embedder()
 
-        # Initialize learning protocol (with embedder for write-time embeddings)
-        learning = LearningProtocol(
-            storage=storage,
-            scopes={
-                name: MemoryScope(
-                    agent_name=name,
-                    can_learn=scope.get("can_learn", []),
-                    cannot_learn=scope.get("cannot_learn", []),
-                    min_occurrences_for_heuristic=scope.get(
-                        "min_occurrences_for_heuristic", 3
-                    ),
-                )
-                for name, scope in config.get("agents", {}).items()
-            },
-            embedder=retrieval._embedder,
-        )
-
-        # Build scopes dict
-        scopes = {
-            name: MemoryScope(
+        def _scope_from_cfg(name: str, scope: dict) -> MemoryScope:
+            # Honor GUIDE multi-agent fields (share_with / inherit_from).
+            return MemoryScope(
                 agent_name=name,
                 can_learn=scope.get("can_learn", []),
                 cannot_learn=scope.get("cannot_learn", []),
+                share_with=scope.get("share_with", []),
+                inherit_from=scope.get("inherit_from", []),
                 min_occurrences_for_heuristic=scope.get(
                     "min_occurrences_for_heuristic", 3
                 ),
             )
+
+        scopes = {
+            name: _scope_from_cfg(name, scope)
             for name, scope in config.get("agents", {}).items()
         }
+
+        # Initialize learning protocol (with embedder for write-time embeddings)
+        learning = LearningProtocol(
+            storage=storage,
+            scopes=scopes,
+            embedder=retrieval._embedder,
+        )
 
         return cls(
             storage=storage,
